@@ -4,14 +4,22 @@
 \alias{solve_wkmeans}
 \title{Weighted KMeans solution approach}
 \usage{
-solve_wkmeans(instance, no_of_centers = 5, type = c("flexclust", "swkm"))
+solve_wkmeans(
+  instance,
+  no_of_centers = 5,
+  type = c("flexclust", "swkm"),
+  nrep = 100000
+)
 }
 \arguments{
 \item{instance}{A list returned from generate_2d_instance}
 
 \item{no_of_centers}{The number of base locations to generate}
 
-\item{type}{The type of WKmeans implematation to use, options are "flexclust" or "swkm"}
+\item{type}{The implementation of weighted k-means to use, "flexclust" or "swkm".
+"swkm" was used in the experiment. It needs the SWKM package from GitHub, and can hang on recent versions of R.}
+
+\item{nrep}{The number of random starts, used by "flexclust"}
 }
 \value{
 A list
