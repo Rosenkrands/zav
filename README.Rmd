@@ -1,113 +1,107 @@
 ---
 output: github_document
-editor_options: 
-  markdown: 
-    wrap: sentence
 ---
 
 <!-- README.md is generated from README.Rmd. Please edit that file -->
 
 ```{r, include = FALSE}
 knitr::opts_chunk$set(
-  collapse = TRUE,
-  comment = "#>",
-  fig.path = "man/figures/README-",
-  out.width = "100%",
-  dpi = 300
+  collapse = TRUE, comment = "#>", message = FALSE, warning = FALSE,
+  fig.path = "man/figures/README-", fig.width = 6, fig.height = 5, out.width = "70%", dpi = 150
 )
 ```
 
 # Zoning for Autonomous Vehicles
 
-<!-- badges: start -->
+When many drones serve the same area, how do you keep them from flying into each other?
+This R package gives each drone its own zone, and simulates the traffic to see what that costs compared with letting every drone fly anywhere.
 
-<!-- badges: end -->
+**In the simulations, zones kept the drones apart. When requests could wait in line, they also answered them much faster.**
 
-The goal of zav (Zoning for Autonomous Vehicles) is to show the implementation of the problem instance generation and simulation experiment conducted for the project.
+It was made as a 9th semester project in Mathematics-Economics at Aalborg University in 2021-2022.
+
+## Results
+
+```{r results, include = FALSE}
+library(zav)
+library(dplyr)
+results <- experiment_results()
+overall <- results$simulation |>
+  filter(`Solution method` == "wkm-swkm", `Flight configuration` %in% c("Zoned", "Free-flight: no constraint")) |>
+  group_by(`Queue strategy`, `Flight configuration`) |>
+  summarise(
+    response = mean(`Mean response`) / 60, lost = mean(Ploss),
+    closest = mean(`Minimum distance`), .groups = "drop"
+  )
+```
+
+The experiment simulated 15 drones in `r nrow(results$instance)` areas with 100 places that send requests. Each number is the average over the `r nrow(results$instance)` areas.
+
+```{r results_table, echo = FALSE}
+overall |>
+  arrange(`Queue strategy`, `Flight configuration`) |>
+  transmute(
+    `When all drones are busy` = recode(as.character(`Queue strategy`), FCFS = "Requests wait in line", `No queue` = "Requests are turned away"),
+    Flight = recode(as.character(`Flight configuration`), Zoned = "Zones", `Free-flight: no constraint` = "Anywhere"),
+    `Average response time` = ifelse(response < 1, paste(round(response * 60), "seconds"), paste(round(response), "minutes")),
+    `Requests not served` = paste0(round(100 * lost), "%"),
+    `Closest two drones came` = sprintf("%.2f", closest)
+  ) |>
+  knitr::kable()
+```
+
+Distances are in the units of the map, which is 20 by 20. Without zones, two drones ended up in practically the same spot in almost every area.
+The experiment also tried limits on how far a drone may fly from its base, and three ways of placing the bases. See `experiment_results()` for all of it.
 
 ## Installation
 
-You can install the development version of zav from [GitHub](https://github.com/) with:
-
 ``` r
-# install.packages("devtools")
-# note that there is a GitHub only dependency
-# devtools::install_github("cuhklinlab/SWKM")
-devtools::install_github("Rosenkrands/zav")
+# install.packages("remotes")
+remotes::install_github("Rosenkrands/zav")
 ```
 
-## Instance generation
+## How it works
 
-To generate a problem instance we can utilize the `generate_2d_instance` function.
+**1. Make an area.** Each point sends requests at its own rate.
 
-```{r example}
+```{r area}
 library(zav)
-library(ggplot2)
-library(dplyr)
+set.seed(1)
 
 instance <- generate_2d_instance(no_of_points = 100)
-
 plot_point(instance)
 ```
 
-## Zoning solutions
+**2. Place the bases and draw the zones.** Weighted k-means puts the bases close to the busiest points.
 
-### Weighted K-Means
-
-The below code chunk shows how we can utilize the `solve_wkmeans` function to generate a solution for our problem instance.
-
-```{r solution}
-solution_wkm <- solve_wkmeans(instance, no_of_centers = 5, type = "swkm")
-plot_bases(solution = solution_wkm)
+```{r zones}
+solution <- solve_wkmeans(instance, no_of_centers = 5, type = "flexclust", nrep = 1000)
+plot_bases(solution = solution)
 ```
 
-### Genetic Algorithm
+There is also a genetic algorithm, `solve_ga()`, which can maximise the distance between zones instead.
 
-The below chunk shows how we can utilize the `solve_ga` function to generate a solution for our problem instance.
+**3. Simulate the drones** and follow the distance between each pair of them.
 
-First we need to precalculate centroids to use as input for the GA.
-
-```{r, cache=T}
-centroids <- grid_centroids(instance, dimension = 5)
+```{r simulation}
+result <- simulation(solution, flight = "zoned", queue = TRUE, LOS = 600)
 ```
 
-Having now the centroids and distances between demand points and centroids, we are able to give this as input for the GA.
-As a default the GA will have a maximum of 10 iterations for demonstration purposes, in reality we would have a much higher number of iterations.
-
-```{r, cache=T}
-solution <- solve_ga(instance, centroids, no_of_centers = 5, obj = "SAFE")
+```{r distances, echo = FALSE, fig.width = 8, fig.height = 3, out.width = "100%"}
+library(ggplot2)
+result$metrics[[1]]$distances |>
+  ggplot(aes(time, distance, colour = paste0(id1, "-", id2))) +
+  geom_line(show.legend = FALSE) +
+  labs(x = "Time (seconds)", y = "Distance between two drones") +
+  theme_bw()
 ```
 
-```{r}
-plot_bases(solution)
-```
+## Good to know
 
-## Simulation
+The experiment used another implementation of weighted k-means, `type = "swkm"`. It needs the [SWKM](https://github.com/cuhklinlab/SWKM) package and can hang on recent versions of R, so the example uses `"flexclust"`.
 
-Here it is shown how you can make a simulation based on the solution just found.
+Related projects: [sar-path-planning](https://github.com/Rosenkrands/sar-path-planning) plans search and rescue routes, and [dz](https://github.com/Rosenkrands/dz) plans routes in zones that take surprises into account.
 
-```{r simulation, cache = T}
-simulation_result <- simulation(
-  solution = solution_wkm,
-  seed = 1,
-  n_replications = 1,
-  flight = "zoned",
-  queue = T,
-  max_dist = 1000000,
-  LOS = 600,
-  warmup = 0,
-  speed_agent = .25,
-  verbose = F
-)
-```
+## License
 
-```{r distances, fig.dim=c(8,3), echo=F}
-simulation_result$metrics[[1]]$distances %>%
-  ggplot(aes(x = time, 
-             y = distance,
-             color = paste0(id1,'-',id2))) +
-  geom_line() +
-  labs(color = "Pair") +
-  theme_bw() +
-  theme(legend.position = "none")
-```
+[MIT](LICENSE.md)
